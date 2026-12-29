@@ -1,20 +1,62 @@
+# OpenTelemetry Collector (gateway) config for the MAS observability stack.
+#
+# Deploy next to Zipkin / Prometheus / Grafana / Loki on the remote host.
+# It receives OTLP telemetry from all devices, redacts sensitive fields as a
+# defense-in-depth backstop, and forwards:
+#   * logs    -> Loki (native OTLP); audit logs bypass redaction
+#   * traces  -> Zipkin
+#   * metrics -> Prometheus
+#
+# NOTE: primary redaction happens in the application (shared.telemetry); the
+# processors below are a second line of defense and must not be relied on alone.
+
 receivers:
   otlp:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4317
+        # Recommended for multi-device ingestion - enable TLS + basic auth:
+        # tls:
+        #   cert_file: /etc/otel/certs/server.crt
+        #   key_file:  /etc/otel/certs/server.key
+        # auth:
+        #   authenticator: basicauth/server
       http:
         endpoint: 0.0.0.0:4318
 
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
+  # Create the htpasswd file on the host:
+  #   htpasswd -c ./htpasswd <user>
+  # basicauth/server:
+  #   htpasswd:
+  #     file: /etc/otel/htpasswd
 
 processors:
+  # Protect the collector from memory spikes / rogue clients.
   memory_limiter:
     check_interval: 1s
     limit_mib: 512
     spike_limit_mib: 128
+
+  # --- Log branching -------------------------------------------------------
+  # Records flagged with attribute audit=true (opt-in prompt audit) are handled
+  # by the logs/audit pipeline, which has NO redaction. Everything else is
+  # redacted by logs/redacted. Two separate pipelines both consume `otlp`; the
+  # filter processors drop the records that do not belong to them.
+  filter/audit_only:
+    error_mode: ignore
+    logs:
+      log_record:
+        # Drop everything that is NOT an audit record.
+        - 'attributes["audit"] != true'
+  filter/drop_audit:
+    error_mode: ignore
+    logs:
+      log_record:
+        # Drop audit records (they must not be redacted).
+        - 'attributes["audit"] == true'
 
   # Mask sensitive values in any attribute (regex matched against values).
   redaction:
@@ -72,7 +114,14 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [prometheus]
-    logs:
+    # Default logs: drop audit records, redact the rest.
+    logs/redacted:
       receivers: [otlp]
-      processors: [memory_limiter, redaction, transform, batch]
+      processors: [memory_limiter, filter/drop_audit, redaction, transform, batch]
       exporters: [otlphttp/loki, file/logs]
+    # Opt-in audit logs: keep only audit records, no redaction.
+    logs/audit:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/audit_only, batch]
+      exporters: [otlphttp/loki]
+
