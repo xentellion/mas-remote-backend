@@ -1,0 +1,67 @@
+# ============================================================================
+# Remote-server deployment .gitignore
+#
+# Place this file at the ROOT of the deployment repository on firewalker.space.
+# It ignores RUNTIME DATA and SECRETS only - configuration files
+# (grafana/provisioning/**, loki-config.yaml, prometheus.yml, etc.) stay tracked.
+# ============================================================================
+
+# --- Vector database (ChromaDB) ---------------------------------------------
+# ChromaDB persists collections/index to disk (config/chroma.yaml: persist_path
+# "/data/chroma"). Never commit this data.
+/data/
+/data/chroma/
+/chroma_db/
+/chromadb/
+/chromadb-service/data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# --- Observability runtime state (data, NOT config) -------------------------
+# Named Docker volumes (otel_logs, loki_data, prometheus_data, grafana_data)
+# live outside the repo; these patterns cover local bind-mount data dirs.
+/otel_logs/
+/otel/logs/
+/loki_data/
+/prometheus_data/
+/grafana_data/
+grafana.db
+# collector file exporter output
+**/logs.json
+
+# --- Secrets and credentials -------------------------------------------------
+.env
+.env.*
+!.env.example
+htpasswd
+certs/
+*.pem
+*.key
+*.crt
+access_token.json
+ca-gigachat.pem
+
+# --- Logs --------------------------------------------------------------------
+logs/
+*.log
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[codz]
+*.so
+.venv/
+venv/
+venv-*/
+*-venv/
+.pytest_cache/
+.ruff_cache/
+
+# --- Docker / OS / editor ----------------------------------------------------
+*.pid
+*.tmp
+.DS_Store
+.idea/
+.vscode/
+

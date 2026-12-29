@@ -1,0 +1,121 @@
+services:
+  zipkin:
+    image: openzipkin/zipkin
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - internal
+    restart: unless-stopped
+    attach: false
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ${PWD}/config/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+      - otel_logs:/var/log/otel
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "13133:13133"
+    depends_on:
+      - zipkin
+    networks:
+      - internal
+    restart: unless-stopped
+    attach: false
+
+  loki:
+    image: grafana/loki:3.1.0
+    container_name: loki
+    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    volumes:
+      - ${PWD}/config/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+    networks:
+      - internal
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ${PWD}/config/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - internal
+    restart: unless-stopped
+    attach: false
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ${PWD}/config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - internal
+    depends_on:
+      - loki
+      - zipkin
+      - prometheus
+    restart: unless-stopped
+    attach: false
+
+  chromadb:
+    image: chromadb/chroma:1.0.16.dev5
+    container_name: chromadb
+    environment:
+      - CHROMA_SERVER_HOST=0.0.0.0
+      - CHROMA_SERVER_HTTP_PORT=8070
+      - ANONYMIZED_TELEMETRY=False
+      - CHROMA_OTEL_EXPORTER_ENDPOINT=http://otel-collector:4317/
+      - CHROMA_OTEL_EXPORTER_headers={}
+    ports:
+      - "8070:8070"
+    volumes:
+      - ./config/chroma.yaml:/config.yaml
+      - type: bind
+        source: data/chroma
+        target: /data
+    depends_on:
+      - otel-collector
+      - zipkin
+      - grafana
+    networks:
+      - internal
+    restart: unless-stopped
+    #retriever:
+    #build: .
+    #ports:
+    #  - "8090:8090"
+    #environment:
+    #  - CHROMA_HOST=chromadb   # replace if your chroma container host differs
+    #  - CHROMA_PORT=8070
+    #networks:
+    #  - internal
+    #depends_on: 
+    #  - chromadb
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  rabbitmq:
+  otel_logs:
+  loki_data:
+  prometheus_data:
+  grafana_data:

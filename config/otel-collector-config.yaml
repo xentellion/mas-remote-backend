@@ -1,0 +1,78 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Mask sensitive values in any attribute (regex matched against values).
+  redaction:
+    allow_all_keys: true
+    blocked_values:
+      - "(?i)(prompt|response|authorization|access[_-]?token|refresh[_-]?token|api[_-]?key|token|secret|password)\\s*[:=]\\s*\\S+"
+      - "(?i)(bearer|basic)\\s+\\S+"
+    summary: debug
+
+  # Force known sensitive log attributes/body to a fixed placeholder.
+  transform:
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["prompt"], "[REDACTED]") where attributes["prompt"] != nil
+          - set(attributes["response"], "[REDACTED]") where attributes["response"] != nil
+          - replace_pattern(body, "(?i)(prompt|response)\\s*[:=]\\s*\\S+", "$1=[REDACTED]")
+
+  batch:
+    timeout: 10s
+
+exporters:
+  # Local on-disk sink (fallback / short-term archive).
+  file/logs:
+    path: /var/log/otel/logs.json
+
+  # Loki 3.x native OTLP endpoint.
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    tls:
+      insecure: true
+
+  zipkin:
+    endpoint: http://zipkin:9411/api/v2/spans
+
+  prometheus:
+    endpoint: 0.0.0.0:9090
+
+  # Verbose sink for debugging only - disable in production to avoid
+  # duplicating (even redacted) payloads into the collector's own logs.
+  debug:
+    verbosity: basic
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [zipkin]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, transform, batch]
+      exporters: [otlphttp/loki, file/logs]
